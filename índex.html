@@ -1,0 +1,100 @@
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tarnished Quest</title><style>:root{--bg:#11130f;--g:#c7a65a;--g2:#e4cb83;--t:#eee9d9}body{background:radial-gradient(#303522,#11130f);color:var(--t);font-family:serif;margin:0;padding:15px}.card{background:#292f23;border:1px solid #454b38;border-radius:10px;padding:15px;margin-bottom:15px}button{background:#786333;color:#fff3d0;border:1px solid #71613a;border-radius:5px;padding:8px 12px;cursor:pointer}input{background:#11150f;color:#eee9d9;border:1px solid #505640;padding:8px;margin:5px 0;width:100%;box-sizing:border-box}.hidden{display:none!important}</style></head><body>
+<header style="text-align:center;padding:10px"><h1>⚔ TARNISHED QUEST</h1></header>
+<div id="login-screen" class="card" style="max-width:350px;margin:20px auto"><h2>Entrar no Reino</h2><input id="email" placeholder="Email"><input id="password" type="password" placeholder="Senha"><button id="login-btn" style="width:100%">Entrar</button></div>
+<div id="app" class="hidden">
+  <nav style="display:flex;gap:10px;margin-bottom:15px"><button onclick="tab('player')">Jogador</button><button id="at" class="hidden" onclick="tab('admin')">Conselho</button><button onclick="logout()">Sair</button></nav>
+  <div id="player" class="card">
+    <h2>Maculado 🛡️</h2><p>Nível: <b id="lv">1</b> | XP: <b id="xp">0</b></p><div id="missions"></div><hr><h3>🎁 Recompensas</h3><div id="rewards"></div>
+  </div>
+  <div id="admin" class="card hidden">
+    <h2>Conselho dos Pais</h2><h3>Solicitações</h3><div id="requests"></div><hr>
+    <h3>Criar Missão</h3><input id="nt" placeholder="Nome"><input id="nx" type="number" placeholder="XP" value="15"><button id="add-m">Criar</button>
+  </div>
+</div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
+import { getFirestore, doc, collection, setDoc, getDoc, onSnapshot, updateDoc, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+
+const config = { apiKey: "AIzaSyB3X2ZTe-jM0DAKYrTSz-ds6zoPV6yKSOg", authDomain: "tarnished-quest.firebaseapp.com", projectId: "tarnished-quest", storageBucket: "tarnished-quest.firebasestorage.app", messagingSenderId: "411864319905", appId: "1:411864319905:web:93b7ef8928535e6f706de0" };
+const app = initializeApp(config), auth = getAuth(app), db = getFirestore(app);
+const admins = ['egsGUUqKY9Tn3Nj8xqWAFkxGWjW2', 'lpSVqhXBg5T8khkMgWfKENiWmqu1'];
+const pRef = doc(db, "Jogadores", "jogador");
+let s = {}, uP, uM, uS, uR;
+
+document.getElementById('login-btn').onclick = () => signInWithEmailAndPassword(auth, document.getElementById('email').value, document.getElementById('password').value).catch(e => alert(e.message));
+window.logout = () => signOut(auth).then(() => { if (uP) uP(); if (uM) uM(); if (uS) uS(); if (uR) uR(); });
+window.tab = id => { document.getElementById('player').classList.toggle('hidden', id !== 'player'); document.getElementById('admin').classList.toggle('hidden', id !== 'admin'); };
+
+onAuthStateChanged(auth, user => {
+  document.getElementById('login-screen').classList.toggle('hidden', !!user);
+  document.getElementById('app').classList.toggle('hidden', !user);
+  if (!user) return;
+  const isAdmin = admins.includes(user.uid);
+  document.getElementById('at').classList.toggle('hidden', !isAdmin);
+  
+  uP = onSnapshot(pRef, snap => { if(snap.exists()) { s=snap.data(); document.getElementById('lv').innerText = s.nivel || 1; document.getElementById('xp').innerText = s.xp || 0; } });
+  uM = onSnapshot(collection(db, "missoes"), snap => {
+    const today = new Date().getDay();
+    document.getElementById('missions').innerHTML = "<h3>Missões de Hoje</h3>" + snap.docs.filter(d => !(d.data().days) || d.data().days.includes(today)).map(d => {
+      const m = d.data(); return `<div class="card" style="display:flex;justify-content:space-between;align-items:center"><span>${m.t} (+${m.x} XP)</span><button onclick="req('${d.id}','${m.t}')">Concluir</button></div>`;
+    }).join('');
+  });
+  uR = onSnapshot(collection(db, "recompensas"), snap => {
+    document.getElementById('rewards').innerHTML = snap.docs.map(d => {
+      const r = d.data(); return `<div class="card" style="display:flex;justify-content:space-between;align-items:center"><span>${r.n} (${r.c} XP)</span><button onclick="claim('${d.id}','${r.n}')">Resgatar</button></div>`;
+    }).join('');
+  });
+  if (isAdmin) uS = onSnapshot(collection(db, "solicitacoes"), s => drawReqs(s));
+});
+
+window.req = async (mId, t) => {
+  const rId = `${auth.currentUser.uid}_${mId}_${new Date().toISOString().slice(0,10)}`;
+  const rRef = doc(db, "solicitacoes", rId);
+  if ((await getDoc(rRef)).exists()) return alert("Você já enviou esta missão hoje!");
+  setDoc(rRef, { mId, t, status: 'pendente', uid: auth.currentUser.uid, type: 'missao' }).then(() => alert("Solicitada!"));
+};
+
+window.claim = async (rId, n) => {
+  const cId = `${auth.currentUser.uid}_${rId}_${new Date().toISOString().slice(0,10)}`;
+  const cRef = doc(db, "solicitacoes", cId);
+  if ((await getDoc(cRef)).exists()) return alert("Já resgatado hoje!");
+  setDoc(cRef, { rId, t: n, status: 'pendente_resgate', uid: auth.currentUser.uid, type: 'recompensa' }).then(() => alert("Resgate enviado!"));
+};
+
+document.getElementById('add-m').onclick = () => setDoc(doc(collection(db, "missoes")), { t: document.getElementById('nt').value.trim(), x: parseInt(document.getElementById('nx').value), days: [1,2,3,4,5,6,0] }).then(()=>document.getElementById('nt').value='');
+
+function drawReqs(snap) {
+  document.getElementById('requests').innerHTML = snap.docs.map(d => {
+    const r = d.data(); if (r.status !== 'pendente' && r.status !== 'pendente_resgate') return '';
+    return `<div class="card" style="display:flex;justify-content:space-between"><span>[${r.type}] ${r.t}</span><div><button onclick="appr('${d.id}','${r.mId || r.rId}', '${r.type}')">Aprovar</button> <button onclick="rej('${d.id}')">Recusar</button></div></div>`;
+  }).join('') || 'Nenhuma pendente.';
+}
+
+window.appr = async (id, refId, type) => {
+  try {
+    await runTransaction(db, async (t) => {
+      const sDoc = await t.get(doc(db, "solicitacoes", id));
+      if (!sDoc.exists() || (sDoc.data().status !== 'pendente' && sDoc.data().status !== 'pendente_resgate')) throw "Processado!";
+      const pDoc = await t.get(pRef);
+      let newXp = pDoc.data().xp || 0;
+      if (type === 'missao') {
+        const mDoc = await t.get(doc(db, "missoes", refId));
+        if (!mDoc.exists()) throw "Missão inexistente!";
+        newXp += (mDoc.data().x || 0);
+      } else {
+        const rDoc = await t.get(doc(db, "recompensas", refId));
+        if (!rDoc.exists()) throw "Inexistente!";
+        const cost = rDoc.data().c || 0;
+        if ((pDoc.data().xp || 0) < cost) throw "XP Insuficiente!";
+        newXp -= cost;
+      }
+      t.update(pRef, { xp: newXp, nivel: Math.floor(newXp / 100) + 1 });
+      t.update(doc(db, "solicitacoes", id), { status: 'aprovada', approvedBy: auth.currentUser.uid, approvedAt: Date.now() });
+    });
+    alert("Aprovado!");
+  } catch (e) { alert("Erro: " + e); }
+};
+
+window.rej = id => updateDoc(doc(db, "solicitacoes", id), { status: 'rejeitada', rejectedBy: auth.currentUser.uid, rejectedAt: Date.now() }).then(()=>alert("Recusado!"));
+</script></body></html>
